@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Inventario Reparación de Celulares</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+body{font-family:Arial;background:#f4f6f8;padding:20px}
+h1,h2{color:#1f2937}
+.card{background:#fff;padding:20px;border-radius:10px;margin-bottom:20px;box-shadow:0 4px 8px rgba(0,0,0,.08)}
+input,select,textarea,button{width:100%;padding:10px;margin-top:8px;border-radius:6px;border:1px solid #ccc}
+button{background:#2563eb;color:#fff;font-weight:bold;cursor:pointer}
+button:hover{background:#1d4ed8}
+.ticket{border:1px solid #e5e7eb;padding:12px;border-radius:8px;margin-top:10px}
+img{max-width:120px;border-radius:6px;margin-top:5px}
+small{color:#6b7280}
+.danger{background:#dc2626}
+</style>
+</head>
+<body>
+
+<h1>📱 Inventario y Control – Reparación de Celulares</h1>
+
+<!-- INGRESO -->
+<div class="card">
+<h2>Ingreso de Equipo</h2>
+<input id="cliente" placeholder="Nombre del cliente">
+<input id="telefono" placeholder="WhatsApp (573001234567)">
+<input id="modelo" placeholder="Modelo del equipo">
+<select id="falla">
+<option>Pantalla</option>
+<option>Batería</option>
+<option>Puerto de carga</option>
+<option>Software</option>
+<option>Otro</option>
+</select>
+<textarea id="observacion" placeholder="Observaciones"></textarea>
+<label>📸 Foto de ingreso</label>
+<input type="file" id="fotoIngreso" accept="image/*">
+<button onclick="crearTicket()">Crear Ticket</button>
+</div>
+
+<!-- BUSCAR -->
+<div class="card">
+<h2>🔍 Buscar Ticket</h2>
+<input id="buscar" placeholder="Código del ticket" onkeyup="buscarTicket()">
+<div id="resultado"></div>
+</div>
+
+<!-- INVENTARIO -->
+<div class="card">
+<h2>📋 Inventario</h2>
+<button onclick="exportarTodo()">📦 Exportar Excel + Imágenes</button>
+<button class="danger" onclick="cierreDia()">🔒 Cierre de Día</button>
+<div id="lista"></div>
+</div>
+
+<!-- LIBRERÍAS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+<script>
+let tickets = JSON.parse(localStorage.getItem('tickets')) || [];
+
+function ahora(){
+  const f=new Date();
+  return f.toLocaleDateString('es-CO')+' '+f.toLocaleTimeString('es-CO');
+}
+
+/* CREAR TICKET */
+function crearTicket(){
+  const reader=new FileReader();
+  reader.onload=()=>{
+    const t={
+      id:Date.now(),
+      cliente:cliente.value,
+      telefono:telefono.value,
+      modelo:modelo.value,
+      falla:falla.value,
+      obs:observacion.value,
+      estado:'Ingresado',
+      fechaHora:ahora(),
+      fotoIngreso:reader.result || null,
+      fotoSalida:null
+    };
+    tickets.push(t);
+    guardar();
+    mostrar();
+    enviarWhatsApp(t);
+  }
+  if(fotoIngreso.files[0]) reader.readAsDataURL(fotoIngreso.files[0]);
+  else reader.onload();
+}
+
+/* MOSTRAR */
+function mostrar(){
+  lista.innerHTML='';
+  tickets.forEach((t,i)=>{
+    lista.innerHTML+=`
+    <div class="ticket">
+      <b>🎟 Ticket #${t.id}</b><br>
+      👤 ${t.cliente}<br>
+      📱 ${t.modelo}<br>
+      ⚙️ Estado:
+      <select onchange="cambiarEstado(${i},this.value)">
+        <option ${t.estado=='Ingresado'?'selected':''}>Ingresado</option>
+        <option ${t.estado=='En reparación'?'selected':''}>En reparación</option>
+        <option ${t.estado=='Listo'?'selected':''}>Listo</option>
+        <option ${t.estado=='Entregado'?'selected':''}>Entregado</option>
+      </select><br>
+      🕒 <small>${t.fechaHora}</small><br>
+      ${t.fotoIngreso?`📸 Ingreso<br><img src="${t.fotoIngreso}">`:''}
+      ${t.fotoSalida?`<br>📸 Salida<br><img src="${t.fotoSalida}">`:''}
+      ${t.estado=='Listo'&&!t.fotoSalida?`
+      <label>📸 Foto salida</label>
+      <input type="file" accept="image/*" onchange="subirFotoSalida(${i},this)">`:''}
+    </div>`;
+  });
+}
+
+/* FOTO SALIDA */
+function subirFotoSalida(i,input){
+  const r=new FileReader();
+  r.onload=()=>{
+    tickets[i].fotoSalida=r.result;
+    guardar();
+    mostrar();
+  }
+  r.readAsDataURL(input.files[0]);
+}
+
+/* CAMBIAR ESTADO */
+function cambiarEstado(i,e){
+  tickets[i].estado=e;
+  tickets[i].ultimaActualizacion=ahora();
+  guardar();
+  enviarWhatsApp(tickets[i]);
+}
+
+/* BUSCAR */
+function buscarTicket(){
+  const c=buscar.value;
+  const t=tickets.find(x=>x.id.toString().includes(c));
+  resultado.innerHTML=t?`
+  <div class="ticket">
+    <b>Ticket #${t.id}</b><br>
+    Cliente: ${t.cliente}<br>
+    Equipo: ${t.modelo}<br>
+    Estado: ${t.estado}<br>
+    ${t.fotoIngreso?`<img src="${t.fotoIngreso}">`:''}
+    ${t.fotoSalida?`<img src="${t.fotoSalida}">`:''}
+  </div>`:'No encontrado';
+}
+
+/* WHATSAPP */
+function enviarWhatsApp(t){
+  if(!t.telefono) return;
+  const msg=`Hola ${t.cliente} 👋
+Equipo: ${t.modelo}
+Estado: ${t.estado}
+Ticket: ${t.id}
+Fecha: ${t.fechaHora}`;
+  window.open(`https://wa.me/${t.telefono}?text=${encodeURIComponent(msg)}`,'_blank');
+}
+
+/* EXPORTAR TODO */
+async function exportarTodo(){
+  if(!tickets.length){alert('No hay datos');return;}
+  const zip=new JSZip();
+  const imgs=zip.folder('imagenes');
+  let csv='Ticket,Cliente,Telefono,Equipo,Falla,Estado,Fecha\n';
+
+  tickets.forEach(t=>{
+    csv+=`${t.id},${t.cliente},${t.telefono},${t.modelo},${t.falla},${t.estado},${t.fechaHora}\n`;
+    if(t.fotoIngreso) imgs.file(`ticket_${t.id}_ingreso.jpg`,t.fotoIngreso.split(',')[1],{base64:true});
+    if(t.fotoSalida) imgs.file(`ticket_${t.id}_salida.jpg`,t.fotoSalida.split(',')[1],{base64:true});
+  });
+
+  zip.file('reparaciones.csv',csv);
+  saveAs(await zip.generateAsync({type:'blob'}),`reparaciones_${Date.now()}.zip`);
+}
+
+/* CIERRE DÍA */
+function cierreDia(){
+  if(!tickets.length) return alert('No hay datos');
+  if(!confirm('Exportar y borrar datos?')) return;
+  exportarTodo();
+  tickets=[];
+  guardar();
+  mostrar();
+}
+
+/* GUARDAR */
+function guardar(){
+  localStorage.setItem('tickets',JSON.stringify(tickets));
+}
+
+mostrar();
+</script>
+
+</body>
+</html>
